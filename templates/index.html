@@ -1,6 +1,6 @@
 <!doctype html><html lang="ru"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Цифра • Распознавание</title>
+<title>DigitLab • Распознавание</title>
 <style>
 body{background:#eef3f7;color:#19354b;font:17px/1.5 Arial;margin:4vw auto;max-width:740px;padding:16px}
 main{display:flex;flex-wrap:wrap;gap:28px;background:white;border-radius:18px;padding:22px}
@@ -8,7 +8,9 @@ canvas{max-width:100%;height:auto;touch-action:none;background:black;cursor:cros
 button{font:bold 16px Arial;padding:12px;color:white;background:#096d69;border:0;border-radius:6px;cursor:pointer}
 button+button{background:#44576c}button:disabled{opacity:.5}article{flex:1;min-width:215px}
 meter{width:54%;margin:0 8px}#status{font-weight:bold;color:#00635e}#small{width:84px;image-rendering:pixelated}
+header{display:flex;justify-content:space-between;color:#096d69;font-size:15px}header b{font-size:21px}h1{line-height:1.15}#bars div{font-variant-numeric:tabular-nums}#bars .winner{font-weight:bold;color:#096d69}#bars meter{accent-color:#096d69}#small{cursor:default}main>div{min-width:0}@media(max-width:500px){main{padding:14px;gap:16px}h1{font-size:26px}body{padding:10px}button{font-size:14px}}
 </style>
+<header><b>DigitLab</b><span id="mode"></span></header>
 <h1>Какую цифру вы написали?</h1>
 <p>Нарисуйте одну цифру в центре поля. Оставьте немного места по краям.</p>
 <main><div><canvas id="pad" width="280" height="280"></canvas><br>
@@ -42,19 +44,77 @@ function pixels(){
  const w=r-l+1,h=b-t+1,k=20/Math.max(w,h)
  s.fillStyle='black';s.fillRect(0,0,28,28);s.imageSmoothingQuality='high'
  s.drawImage(pad,l,t,w,h,14-w*k/2,14-h*k/2,w*k,h*k)
- const p=s.getImageData(0,0,28,28).data
+ const img=s.getImageData(0,0,28,28)
+    let mass=0,mx=0,my=0
+    for(let i=0;i<784;i++){
+        const value=img.data[4*i];mass+=value;mx+=value*(i%28);my+=value*Math.floor(i/28)
+    }
+    if(!mass)throw Error('Нарисуйте цифру')
+    s.fillStyle='black';s.fillRect(0,0,28,28)
+    s.putImageData(img,Math.round(13.5-mx/mass),Math.round(13.5-my/mass))
+    const p=s.getImageData(0,0,28,28).data
  return Array.from({length:28},(_,i)=>Array.from({length:28},(_,j)=>p[4*(28*i+j)]))
 }
+const offline = location.protocol === 'file:'
+$('mode').textContent = offline ? 'Автономный режим' : 'Сервер Flask'
+let params
+if (offline) {
+  const script = document.createElement('script')
+  script.src = '../model/weights.js'
+  $('go').disabled = true
+  script.onload = () => {
+    const bytes = Uint8Array.from(atob(DIGITLAB_WEIGHTS), ch => ch.charCodeAt(0))
+    if (bytes.length !== 101770 * 4) {
+      $('mode').textContent = 'Проверьте файл весов'
+      return
+    }
+    params = new Float32Array(bytes.buffer)
+    $('go').disabled = false
+  }
+  script.onerror = () => $('mode').textContent = 'Распакуйте весь ZIP вместе с папкой model'
+  document.head.appendChild(script)
+}
+
+// Веса Keras хранятся в порядке W1, b1, W2, b2. Вход масштабируется один раз.
+function classifyLocal(pixels, weights) {
+  const input = pixels.flat()
+  const b1 = 784 * 128, w2 = b1 + 128, b2 = w2 + 128 * 10
+  const hidden = Array.from(weights.slice(b1, w2))
+  for (let i = 0; i < 784; i++) {
+    if (!input[i]) continue
+    for (let j = 0; j < 128; j++) hidden[j] += input[i] / 255 * weights[i * 128 + j]
+  }
+  const logits = Array.from(weights.slice(b2))
+  for (let j = 0; j < 128; j++) {
+    const activation = Math.max(0, hidden[j])
+    for (let k = 0; k < 10; k++) logits[k] += activation * weights[w2 + j * 10 + k]
+  }
+  const max = Math.max(...logits)
+  const exp = logits.map(value => Math.exp(value - max))
+  const sum = exp.reduce((a, b) => a + b, 0)
+  return {digit: logits.indexOf(max), scores: exp.map(value => value / sum)}
+}
+
+async function classify(data) {
+  if (offline) return classifyLocal(data.pixels, params)
+  const response = await fetch('/predict', {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)
+  })
+  const result = await response.json()
+  if (!response.ok) throw Error(result.error)
+  return result
+}
+
 $('go').onclick=async()=>{
  const v=version; $('go').disabled=true;$('bars').replaceChildren()
  try{
  const data={pixels:pixels()}; $('status').textContent='Вычисляю…'
- const response=await fetch('/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
- const a=await response.json();if(v!==version)return
- if(!response.ok)throw Error(a.error)
+ const a = await classify(data)
+ if (v !== version) return
  $('status').textContent='Ответ модели — '+a.digit
  a.scores.forEach((score,i)=>{
  let line=document.createElement('div'),m=document.createElement('meter')
+ if(i===a.digit)line.className='winner'
  m.max=1;m.value=score;line.append(String(i),m,(score*100).toFixed(1)+' %');$('bars').append(line)})
  }catch(e){if(v===version)$('status').textContent=e instanceof TypeError?'Нет связи с сервером':e.message}
  finally{$('go').disabled=false}
