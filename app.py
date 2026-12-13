@@ -1,3 +1,6 @@
+import base64
+import hashlib
+import json
 from pathlib import Path
 import numpy as np
 from flask import Flask, request, jsonify, render_template
@@ -7,7 +10,29 @@ app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 32768
 folder = Path(__file__).parent / 'model'
 model = keras.models.model_from_json((folder/'model.json').read_text(encoding='utf-8'))
-model.load_weights(str(folder/'model.weights.h5'))
+# При переобучении используем стандартный экспорт Keras из train.ipynb.
+h5 = folder / 'model.weights.h5'
+if h5.exists():
+    model.load_weights(str(h5))
+else:
+    # В релизе браузер и сервер читают одни и те же четыре массива float32.
+    text = (folder / 'weights.js').read_text(encoding='utf-8')
+    encoded = text.split(chr(96))[1]
+    raw = base64.b64decode(''.join(encoded.split()), validate=True)
+    metrics = json.loads((folder / 'metrics.json').read_text(encoding='utf-8'))
+    if hashlib.sha256(raw).hexdigest() != metrics['sha256']:
+        raise ValueError('Контрольная сумма весов не совпадает')
+    values = np.frombuffer(raw, dtype='<f4')
+    arrays = []
+    start = 0
+    for param in model.get_weights():
+        end = start + param.size
+        arrays.append(values[start:end].reshape(param.shape))
+        start = end
+    if start != values.size:
+        raise ValueError('Размер весов не совпадает с архитектурой')
+    model.set_weights(arrays)
+
 
 @app.get('/')
 def home():
