@@ -7,7 +7,9 @@ __pycache__/
 .vscode/
 .env
 .env.*
-model/
+model/*.h5
+model/versions.txt
+DigitLab-ready.zip
 digit_model.zip
 Thumbs.db
 .DS_Store
