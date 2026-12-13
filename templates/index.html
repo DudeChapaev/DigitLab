@@ -1,0 +1,62 @@
+<!doctype html><html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Цифра • Распознавание</title>
+<style>
+body{background:#eef3f7;color:#19354b;font:17px/1.5 Arial;margin:4vw auto;max-width:740px;padding:16px}
+main{display:flex;flex-wrap:wrap;gap:28px;background:white;border-radius:18px;padding:22px}
+canvas{max-width:100%;height:auto;touch-action:none;background:black;cursor:crosshair}
+button{font:bold 16px Arial;padding:12px;color:white;background:#096d69;border:0;border-radius:6px;cursor:pointer}
+button+button{background:#44576c}button:disabled{opacity:.5}article{flex:1;min-width:215px}
+meter{width:54%;margin:0 8px}#status{font-weight:bold;color:#00635e}#small{width:84px;image-rendering:pixelated}
+</style>
+<h1>Какую цифру вы написали?</h1>
+<p>Нарисуйте одну цифру в центре поля. Оставьте немного места по краям.</p>
+<main><div><canvas id="pad" width="280" height="280"></canvas><br>
+<button id="go">Распознать</button> <button id="clear">Очистить</button></div>
+<article><div id="status" aria-live="polite">Нарисуйте цифру</div>
+<div id="bars"></div><p>Вход модели 28 × 28</p><canvas id="small" width="28" height="28"></canvas></article></main>
+<script>
+const $=id=>document.getElementById(id), pad=$('pad'), c=pad.getContext('2d'), s=$('small').getContext('2d')
+let drawing=false,version=0
+function reset(){
+ version++; $('bars').replaceChildren(); $('status').textContent='Нарисуйте цифру'
+ c.fillStyle='black'; c.fillRect(0,0,280,280);s.clearRect(0,0,28,28)
+}
+reset()
+c.strokeStyle='white'; c.lineWidth=20; c.lineCap='round'; c.lineJoin='round'
+function point(e){let r=pad.getBoundingClientRect();return [(e.clientX-r.left)*280/r.width,(e.clientY-r.top)*280/r.height]}
+pad.onpointerdown=e=>{
+ pad.setPointerCapture(e.pointerId);drawing=true;version++;$('bars').replaceChildren()
+ $('status').textContent='Нажмите «Распознать»';s.clearRect(0,0,28,28)
+ c.beginPath();c.moveTo(...point(e));c.lineTo(...point(e));c.stroke()
+}
+pad.onpointermove=e=>{if(drawing){c.lineTo(...point(e));c.stroke()}}
+pad.onpointerup=pad.onpointercancel=()=>drawing=false
+$('clear').onclick=reset
+function pixels(){
+ const d=c.getImageData(0,0,280,280).data
+ let l=280,t=280,r=-1,b=-1
+ for(let y=0;y<280;y++)for(let x=0;x<280;x++)if(d[4*(280*y+x)]>20){
+ l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y)}
+ if(r<0)throw Error('Сначала нарисуйте цифру')
+ const w=r-l+1,h=b-t+1,k=20/Math.max(w,h)
+ s.fillStyle='black';s.fillRect(0,0,28,28);s.imageSmoothingQuality='high'
+ s.drawImage(pad,l,t,w,h,14-w*k/2,14-h*k/2,w*k,h*k)
+ const p=s.getImageData(0,0,28,28).data
+ return Array.from({length:28},(_,i)=>Array.from({length:28},(_,j)=>p[4*(28*i+j)]))
+}
+$('go').onclick=async()=>{
+ const v=version; $('go').disabled=true;$('bars').replaceChildren()
+ try{
+ const data={pixels:pixels()}; $('status').textContent='Вычисляю…'
+ const response=await fetch('/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+ const a=await response.json();if(v!==version)return
+ if(!response.ok)throw Error(a.error)
+ $('status').textContent='Ответ модели — '+a.digit
+ a.scores.forEach((score,i)=>{
+ let line=document.createElement('div'),m=document.createElement('meter')
+ m.max=1;m.value=score;line.append(String(i),m,(score*100).toFixed(1)+' %');$('bars').append(line)})
+ }catch(e){if(v===version)$('status').textContent=e instanceof TypeError?'Нет связи с сервером':e.message}
+ finally{$('go').disabled=false}
+}
+</script></html>
