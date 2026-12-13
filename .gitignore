@@ -1,0 +1,13 @@
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.idea/
+.vscode/
+.env
+.env.*
+model/
+digit_model.zip
+Thumbs.db
+.DS_Store
